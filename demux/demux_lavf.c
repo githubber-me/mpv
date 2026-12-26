@@ -39,6 +39,8 @@
 #include <libavutil/replaygain.h>
 #include <libavutil/stereo3d.h>
 
+#include <libplacebo/utils/libav.h>
+
 #include "audio/chmap_avchannel.h"
 
 #include "common/common.h"
@@ -257,6 +259,7 @@ typedef struct lavf_priv {
     AVIOContext *pb;
     struct stream_info **streams; // NULL for unknown streams
     int num_streams;
+    enum pl_color_primaries *header_primaries;
     char *mime_type;
     double seek_delay;
 
@@ -800,6 +803,8 @@ static void handle_new_stream(demuxer_t *demuxer, int i)
 
         sh->codec->disp_w = codec->width;
         sh->codec->disp_h = codec->height;
+        if (i < MP_TALLOC_AVAIL(priv->header_primaries))
+            sh->codec->color.primaries = priv->header_primaries[i];
         sh->codec->bitrate = codec->bit_rate;
         sh->codec->format_name = talloc_strdup(sh->codec, av_get_pix_fmt_name(codec->format));
         if (st->avg_frame_rate.num)
@@ -1619,6 +1624,14 @@ static int demux_open_lavf(demuxer_t *demuxer, enum demux_check check)
 
     priv->avfc = avfc;
 
+    // Save container primaries before avformat_find_stream_info() can fill
+    // missing values from the first frames. Those may change mid-stream.
+    priv->header_primaries = talloc_array(priv, enum pl_color_primaries, avfc->nb_streams);
+    for (int i = 0; i < avfc->nb_streams; i++) {
+        AVCodecParameters *par = avfc->streams[i]->codecpar;
+        priv->header_primaries[i] = pl_primaries_from_av(par->color_primaries);
+    }
+
     bool probeinfo = lavfdopts->probeinfo != 0;
     switch (lavfdopts->probeinfo) {
     case -2: probeinfo = priv->avfc->nb_streams == 0; break;
@@ -1662,6 +1675,7 @@ static int demux_open_lavf(demuxer_t *demuxer, enum demux_check check)
     }
 
     add_new_streams(demuxer);
+    TA_FREEP(&priv->header_primaries);
     build_editions(demuxer);
 #if LIBAVFORMAT_VERSION_INT >= AV_VERSION_INT(60, 19, 100)
     handle_stream_groups(demuxer);

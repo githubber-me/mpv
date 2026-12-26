@@ -5,6 +5,22 @@ video = custom_target('video.mkv',
               'testsrc=duration=2:size=1280x720', '-c:v', 'mpeg2video', '@OUTPUT@'],
 )
 
+# Tag the MP4 as Display P3. The MPEG-2 sequence display extension either
+# leaves primaries unspecified (2) or explicitly signals BT.2020 (9).
+primaries_test = executable('libmpv-test-color-primaries', '../libmpv_test_color_primaries.c',
+                            include_directories: incdir, dependencies: libmpv_dep)
+foreach code, expected : {'2': 'display-p3', '9': 'bt.2020'}
+    name = 'primaries-' + code + '.mp4'
+    sample = custom_target(name,
+        input: video,
+        output: name,
+        command: [ffmpeg, '-v', 'error', '-y', '-i', '@INPUT@', '-c:v', 'copy',
+                  '-bsf:v', 'mpeg2_metadata=colour_primaries=' + code,
+                  '-color_primaries', 'smpte432', '-movflags', '+write_colr', '@OUTPUT@'],
+    )
+    test('libmpv-test-' + name, primaries_test, args: [sample, expected], suite: 'libmpv')
+endforeach
+
 audio = custom_target('audio.flac',
     output: 'audio.flac',
     command: [ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i',
